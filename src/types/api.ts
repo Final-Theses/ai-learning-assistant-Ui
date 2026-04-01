@@ -41,8 +41,9 @@ export interface DocumentsResponse {
 }
 
 export interface UploadResponse {
-  success: boolean
-  message: string
+  status?: string
+  success?: boolean
+  message?: string
   doc_id: string
   filename: string
   pages: number
@@ -69,7 +70,45 @@ export interface SearchResponse {
   total_hits: number
 }
 
+export interface Conversation {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  messages_count: number
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: Message[]
+}
+
+export interface Message {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+  metadata?: AskResponse
+}
+
+export interface CreateConversationRequest {
+  title: string
+}
+
+export interface UpdateConversationRequest {
+  title?: string
+}
+
+export interface CreateMessageRequest {
+  content: string
+}
+
 export interface HealthResponse {
   status: string
   version: string
+}
+
+export interface ApiError {
+  message: string
+  code?: string
+  status?: number
 }

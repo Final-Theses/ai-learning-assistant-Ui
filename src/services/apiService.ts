@@ -1,4 +1,5 @@
 import type {
+
   AskRequest,
   AskResponse,
   DocumentsResponse,
@@ -6,116 +7,107 @@ import type {
   IndexResponse,
   SearchResponse,
   HealthResponse,
-} from '../types/api'
-import API_CONFIG from './api.config'
+} from '../types/api';
+import { apiClient } from './apiClient';
 
-class APIService {
-  private baseURL: string
-  private timeout: number
-
-  constructor() {
-    this.baseURL = API_CONFIG.baseURL
-    this.timeout = API_CONFIG.timeout
-  }
-
-  private async fetchWithTimeout<T>(
-    url: string,
-    options: RequestInit = {},
-    timeoutMs: number = this.timeout
-  ): Promise<T> {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
-
-    try {
-      const response = await fetch(url, {
-        ...options,
-        signal: controller.signal,
-        headers: {
-          ...API_CONFIG.headers,
-          ...(options.headers as Record<string, string>),
-        },
-      })
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}))
-        throw new Error(
-          (errorData as Record<string, any>).detail ||
-            `HTTP ${response.status}: ${response.statusText}`
-        )
-      }
-
-      return await response.json()
-    } finally {
-      clearTimeout(timeoutId)
-    }
-  }
-
+class ApiService {
   async getHealth(): Promise<HealthResponse> {
-    return this.fetchWithTimeout<HealthResponse>(
-      `${this.baseURL}${API_CONFIG.endpoints.health}`,
-      { method: 'GET' }
-    )
+    return apiClient.get<HealthResponse>('/health');
   }
-
   async askQuestion(
     question: string,
     options?: { n_context?: number; few_shot?: boolean }
   ): Promise<AskResponse> {
-    const payload: AskRequest = { question, ...options }
-
-    return this.fetchWithTimeout<AskResponse>(
-      `${this.baseURL}${API_CONFIG.endpoints.ask}`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    )
+    const payload: AskRequest = { question, ...options };
+    return apiClient.post<AskResponse>('/ask', payload);
   }
-
   async getDocuments(): Promise<DocumentsResponse> {
-    return this.fetchWithTimeout<DocumentsResponse>(
-      `${this.baseURL}${API_CONFIG.endpoints.documents}`,
-      { method: 'GET' }
-    )
-  }
-
-  async uploadDocument(file: File): Promise<UploadResponse> {
-    const formData = new FormData()
-    formData.append('file', file)
-
-    const response = await fetch(`${this.baseURL}${API_CONFIG.endpoints.upload}`, {
-      method: 'POST',
-      body: formData,
-      signal: AbortSignal.timeout(this.timeout),
-    })
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}))
-      throw new Error(
-        (errorData as Record<string, any>).detail ||
-          `HTTP ${response.status}: ${response.statusText}`
-      )
+    console.log('Fetching documents via apiService from /documents endpoint...');
+    try {
+      const response = await apiClient.get<DocumentsResponse>('/documents');
+      console.log('Documents fetched successfully:', response);
+      return response;
+    } catch (error: any) {
+      console.error('Failed to fetch documents in apiService:', {
+        message: error.message,
+        status: error.response?.status,
+        data: error.response?.data,
+        error
+      });
+      throw error;
     }
-
-    return response.json()
   }
-
-  async indexDocuments(): Promise<IndexResponse> {
-    return this.fetchWithTimeout<IndexResponse>(
-      `${this.baseURL}${API_CONFIG.endpoints.index}`,
-      { method: 'POST' }
-    )
-  }
-
-  async searchDocuments(question: string, k: number = 5): Promise<SearchResponse> {
-    return this.fetchWithTimeout<SearchResponse>(
-      `${this.baseURL}${API_CONFIG.endpoints.search}`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ question, k }),
+  async uploadDocument(file: File): Promise<UploadResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+    
+    console.log('[uploadDocument] Starting upload with file:', {
+      name: file.name,
+      size: file.size,
+      type: file.type,
+      endpoint: '/api/v1/upload'
+    });
+    
+    try {
+      const response = await apiClient.post<UploadResponse>('/upload', formData);
+      console.log('[uploadDocument] ✅ Upload succeeded:', response);
+      return response;
+    } catch (error: any) {
+      const errorDetails = {
+        message: error.message,
+        status: error.response?.status,
+        statusText: error.response?.statusText,
+        data: error.response?.data,
+        headers: error.response?.headers,
+      };
+      
+      console.error('[uploadDocument] ❌ Upload failed:', errorDetails);
+      
+      // Provide user-friendly error messages
+      let userMessage = 'Upload failed. ';
+      const responseDetail = error.response?.data?.detail;
+      const parsedDetail = Array.isArray(responseDetail)
+        ? responseDetail.map((item: any) => item?.msg).filter(Boolean).join(', ')
+        : responseDetail;
+      
+      if (!error.response) {
+        userMessage += 'Backend is not accessible. Make sure the API is running on http://localhost:8000';
+      } else if (error.response.status === 400) {
+        userMessage += parsedDetail || 'Invalid file format or file too large (max 20MB).';
+      } else if (error.response.status === 401) {
+        userMessage += 'Authentication failed. Please log in again.';
+      } else if (error.response.status === 422) {
+        userMessage += parsedDetail || 'Request payload is invalid. Please select a supported file and retry.';
+      } else if (error.response.status === 413) {
+        userMessage += 'File is too large. Maximum size is 20MB.';
+      } else if (error.response.status === 500) {
+        userMessage += 'Server error. Please try again later.';
+      } else if (error.response.status >= 400 && error.response.status < 500) {
+        userMessage += `Client error (${error.response.status}): ${error.response.data?.message || parsedDetail || 'Invalid request'}`;
+      } else if (error.response.status >= 500) {
+        userMessage += `Server error (${error.response.status}). Please try again.`;
       }
-    )
+      
+      const uploadError = new Error(userMessage);
+      (uploadError as any).originalError = error;
+      throw uploadError;
+    }
+  }
+
+  async deleteDocument(docId: string): Promise<void> {
+    if (!docId) {
+      throw new Error('Missing document id');
+    }
+    await apiClient.delete<void>(`/documents/${encodeURIComponent(docId)}`);
+  }
+  async indexDocuments(): Promise<IndexResponse> {
+    return apiClient.post<IndexResponse>('/index');
+  }
+  async searchDocuments(question: string, k: number = 5): Promise<SearchResponse> {
+    return apiClient.post<SearchResponse>('/search', null, {
+      params: { question, k },
+    });
   }
 }
 
-export default new APIService()
+export const apiService = new ApiService();
